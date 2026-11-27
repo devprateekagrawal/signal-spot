@@ -164,6 +164,16 @@ public class MainActivity extends Activity {
                 + "band = frequency group (n78, B40, B3, B5...).  cell / ci / nci = tower sector ID.\n"
                 + "ping = round trip to 8.8.8.8 (Google DNS).");
         c8.addView(gl);
+
+        TextView credit = tv(12, DIM, false, false);
+        credit.setGravity(Gravity.CENTER);
+        credit.setPadding(0, dp(18), 0, 0);
+        credit.setText("Signal Spot by Prateek Agrawal\ngithub.com/devprateekagrawal/signal-spot · MIT License");
+        credit.setOnClickListener(v -> {
+            try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://github.com/devprateekagrawal/signal-spot"))); } catch (Exception ignored) {}
+        });
+        root.addView(credit);
         return sv;
     }
 

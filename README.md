@@ -66,6 +66,18 @@ build.sh
 screenshots/
 ```
 
+## Credit
+
+Signal Spot was created by **Prateek Agrawal** ([@devprateekagrawal](https://github.com/devprateekagrawal)).
+
+If you fork it, ship it in your own app, or build on the code, please:
+
+- keep the `LICENSE` file and its copyright line. The MIT License requires this.
+- keep the "Signal Spot by Prateek Agrawal" credit line at the bottom of the app screen, or credit the original in your own about screen.
+- link back to https://github.com/devprateekagrawal/signal-spot in your README.
+
+A star ⭐ helps others find the project. Thank you!
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 Prateek Agrawal
