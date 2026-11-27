@@ -2,6 +2,8 @@ package io.local.signalspot;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -10,6 +12,7 @@ import android.location.LocationManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.telephony.CellIdentityLte;
 import android.telephony.CellIdentityNr;
 import android.telephony.CellInfo;
@@ -23,16 +26,20 @@ import android.telephony.TelephonyManager;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -49,7 +56,7 @@ public class MainActivity extends Activity {
     TelephonyManager tm;
     final Handler h = new Handler(Looper.getMainLooper());
     TextView ratBig, ratTech, rsrpBig, rsrpWord, rsrpTech, sinrBig, sinrWord, sinrTech,
-            pingBig, pingWord, pingTech, cellTech, hint, bestTxt, fiveGTxt, spotsTxt;
+            pingBig, pingWord, pingTech, cellTech, hint, bestTxt, fiveGTxt;
     View rsrpBar;
     LinearLayout rsrpBarWrap;
 
@@ -58,7 +65,7 @@ public class MainActivity extends Activity {
     final ArrayDeque<Double> pingHist = new ArrayDeque<>();    // last 10 pings, -1 = lost
     volatile double lastPing = -2;
     int bestAvg = NA; String bestDesc = "";
-    int spotNo = 0; final StringBuilder spots = new StringBuilder();
+    int spotNo = 0;
     int curAvg = NA, curSinr = NA; String curRat = "?", curBand = "", curCell = "";
     boolean running;
 
@@ -146,15 +153,38 @@ public class MainActivity extends Activity {
         LinearLayout c6 = card(root, "Best so far", "Best 10-second average strength since you opened the app.");
         bestTxt = tv(16, GREEN, false, true); c6.addView(bestTxt);
 
-        LinearLayout c7 = card(root, "Saved spots", "Tap Save at each place, then write down which place each number is.");
+        LinearLayout c7 = card(root, "Saved spots", "Type a name for where you are standing, then tap Save. Spots stay saved on this phone. Long-press a spot to delete it.");
+        nameBox = new EditText(this);
+        nameBox.setHint("Spot name, e.g. Bedroom window");
+        nameBox.setHintTextColor(DIM); nameBox.setTextColor(LABEL); nameBox.setTextSize(16);
+        nameBox.setSingleLine(true);
+        nameBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        nameBox.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        nameBox.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable nb = new GradientDrawable(); nb.setColor(0xFF2C2C2E); nb.setCornerRadius(dp(12));
+        nameBox.setBackground(nb);
+        nameBox.setOnEditorActionListener((v, id, ev) -> { if (id == EditorInfo.IME_ACTION_DONE) { saveSpot(); return true; } return false; });
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, -2); nlp.topMargin = dp(10);
+        c7.addView(nameBox, nlp);
+
         Button save = new Button(this); save.setText("Save this spot"); save.setAllCaps(false);
         save.setTextColor(Color.WHITE); save.setTextSize(17);
         GradientDrawable bb = new GradientDrawable(); bb.setColor(BLUE); bb.setCornerRadius(dp(14)); save.setBackground(bb);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(52)); blp.topMargin = dp(8);
         c7.addView(save, blp);
         save.setOnClickListener(v -> saveSpot());
-        spotsTxt = tv(13, LABEL, true, false); spotsTxt.setPadding(0, dp(8), 0, 0); spotsTxt.setText("(none yet)");
-        c7.addView(spotsTxt);
+
+        spotsList = new LinearLayout(this); spotsList.setOrientation(LinearLayout.VERTICAL);
+        c7.addView(spotsList);
+        clearBtn = tv(14, RED, false, false); clearBtn.setText("Clear all spots");
+        clearBtn.setPadding(0, dp(12), 0, 0);
+        clearBtn.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setMessage("Delete all " + spots.size() + " saved spots?")
+                .setPositiveButton("Delete", (d, w) -> { spots.clear(); storeSpots(); renderSpots(); })
+                .setNegativeButton("Cancel", null).show());
+        c7.addView(clearBtn);
+        loadSpots();
+        renderSpots();
 
         LinearLayout c8 = card(root, "Words", null);
         TextView gl = tv(12, DIM, false, false);
@@ -306,16 +336,109 @@ public class MainActivity extends Activity {
     static String now() { return new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date()); }
     static <T> void push(ArrayDeque<T> q, T v, int max) { q.addLast(v); while (q.size() > max) q.removeFirst(); }
 
+    // ---------- saved spots (kept in SharedPreferences) ----------
+    static final class Spot {
+        int no; String when, name, rat, band; int rsrp, sinr, ping, lost;
+        String encode() {
+            return no + "\t" + when + "\t" + name.replace('\t', ' ').replace('\n', ' ') + "\t" + rat + "\t" + band
+                    + "\t" + rsrp + "\t" + sinr + "\t" + ping + "\t" + lost;
+        }
+        static Spot decode(String s) {
+            String[] f = s.split("\t", -1);
+            if (f.length < 9) return null;
+            try {
+                Spot p = new Spot();
+                p.no = Integer.parseInt(f[0]); p.when = f[1]; p.name = f[2]; p.rat = f[3]; p.band = f[4];
+                p.rsrp = Integer.parseInt(f[5]); p.sinr = Integer.parseInt(f[6]);
+                p.ping = Integer.parseInt(f[7]); p.lost = Integer.parseInt(f[8]);
+                return p;
+            } catch (NumberFormatException e) { return null; }
+        }
+        /** Higher is better: strength first, then quality, then lower ping. */
+        long score() {
+            long r = ok(rsrp) ? rsrp + 200 : 0, q = ok(sinr) ? sinr + 50 : 0, pg = ok(ping) ? Math.max(0, 9999 - ping) : 0;
+            return r * 1_000_000L + q * 10_000L + pg;
+        }
+    }
+
+    final ArrayList<Spot> spots = new ArrayList<>();
+    EditText nameBox; LinearLayout spotsList; TextView clearBtn;
+
+    SharedPreferences prefs() { return getSharedPreferences("spots", MODE_PRIVATE); }
+    void loadSpots() {
+        spots.clear();
+        String all = prefs().getString("list", "");
+        for (String line : all.split("\n")) { Spot p = Spot.decode(line); if (p != null) spots.add(p); }
+        spotNo = prefs().getInt("next", spots.size());
+    }
+    void storeSpots() {
+        StringBuilder b = new StringBuilder();
+        for (Spot p : spots) { if (b.length() > 0) b.append('\n'); b.append(p.encode()); }
+        if (spots.isEmpty()) spotNo = 0;
+        prefs().edit().putString("list", b.toString()).putInt("next", spotNo).apply();
+    }
+
     void saveSpot() {
         spotNo++;
         double sum = 0; int got = 0, lost = 0;
         for (double x : pingHist) { if (x < 0) lost++; else { sum += x; got++; } }
-        String line = "#" + spotNo + " " + now() + "  " + curRat + (curBand.isEmpty() ? "" : " " + curBand)
-                + "  rsrp " + (ok(curAvg) ? curAvg : "--") + "  sinr " + (ok(curSinr) ? curSinr : "--")
-                + "  ping " + (got > 0 ? Math.round(sum / got) : "--") + (lost > 0 ? " (" + lost + " lost)" : "");
-        if (spots.length() > 0) spots.insert(0, "\n");
-        spots.insert(0, line);
-        spotsTxt.setText(spots.toString());
+        Spot p = new Spot();
+        p.no = spotNo;
+        p.when = new SimpleDateFormat("d MMM HH:mm", Locale.ROOT).format(new Date());
+        String typed = nameBox.getText().toString().trim();
+        p.name = typed.isEmpty() ? "Spot " + spotNo : typed;
+        p.rat = curRat; p.band = curBand;
+        p.rsrp = curAvg; p.sinr = curSinr; p.ping = got > 0 ? (int) Math.round(sum / got) : NA; p.lost = lost;
+        spots.add(p);
+        storeSpots();
+        renderSpots();
+        nameBox.setText("");
+        nameBox.clearFocus();
+        InputMethodManager im = getSystemService(InputMethodManager.class);
+        if (im != null) im.hideSoftInputFromWindow(nameBox.getWindowToken(), 0);
+        Toast.makeText(this, "Saved: " + p.name, Toast.LENGTH_SHORT).show();
+    }
+
+    void renderSpots() {
+        spotsList.removeAllViews();
+        clearBtn.setVisibility(spots.isEmpty() ? View.GONE : View.VISIBLE);
+        if (spots.isEmpty()) {
+            TextView none = tv(13, DIM, false, false); none.setText("No spots yet."); none.setPadding(0, dp(10), 0, 0);
+            spotsList.addView(none); return;
+        }
+        Spot best = null;
+        for (Spot p : spots) if (best == null || p.score() > best.score()) best = p;
+        for (int i = spots.size() - 1; i >= 0; i--) {              // newest first
+            final Spot p = spots.get(i);
+            boolean isBest = p == best && spots.size() > 1 && ok(p.rsrp);
+            LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            GradientDrawable g = new GradientDrawable(); g.setCornerRadius(dp(12));
+            g.setColor(isBest ? 0xFF16341F : 0xFF26262A);
+            if (isBest) g.setStroke(dp(1), GREEN);
+            row.setBackground(g);
+            TextView name = tv(16, LABEL, false, true);
+            name.setText("#" + p.no + "  " + p.name + (isBest ? "   ★ best" : ""));
+            if (isBest) name.setTextColor(GREEN);
+            row.addView(name);
+            TextView plain = tv(13, ok(p.rsrp) ? rsrpColor(p.rsrp) : RED, false, false);
+            plain.setText(ok(p.rsrp) ? (p.rsrp >= -90 ? "Great" : p.rsrp >= -100 ? "Good" : p.rsrp >= -110 ? "Weak" : "Bad") + " signal on " + p.rat
+                    : "No signal");
+            row.addView(plain);
+            TextView tech = tv(12, DIM, true, false);
+            tech.setText(p.when + " · " + p.rat + (p.band.isEmpty() ? "" : " " + p.band)
+                    + " · rsrp " + (ok(p.rsrp) ? p.rsrp : "--") + " · sinr " + (ok(p.sinr) ? p.sinr : "--")
+                    + " · ping " + (ok(p.ping) ? p.ping + " ms" : "--") + (p.lost > 0 ? " (" + p.lost + " lost)" : ""));
+            row.addView(tech);
+            row.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this).setMessage("Delete \"" + p.name + "\"?")
+                        .setPositiveButton("Delete", (d, w) -> { spots.remove(p); storeSpots(); renderSpots(); })
+                        .setNegativeButton("Cancel", null).show();
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(8);
+            spotsList.addView(row, lp);
+        }
     }
 
     Thread pinger;

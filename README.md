@@ -19,7 +19,7 @@ Signal Spot shows your live cellular signal, refreshing every second, in plain w
 | Internet test | Round trip to Google DNS: under 80 ms is good | `ping 8.8.8.8`, average and lost out of the last 10 |
 | Tower | Which tower and frequency band you're on | band (`B40`, `n78`…), `ci` / `nci`, `earfcn` / `nrarfcn`, `pci` |
 | Best so far | Your best 10-second average, and a hint when you're back at that spot | – |
-| Saved spots | A numbered list of readings, one per tap of Save | – |
+| Saved spots | Name the place (e.g. "Living room, left corner") and tap Save. Spots stay saved on the phone; the best one is marked ★ best | `rsrp`, `sinr`, `ping` and band saved per spot; long-press to delete |
 
 > The 5G icon in the status bar can mean "this tower supports 5G" even when your data runs on 4G. Signal Spot shows what is really carrying your data.
 
